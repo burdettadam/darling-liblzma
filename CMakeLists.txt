@@ -1,6 +1,6 @@
 project(darling-liblzma)
 
-cmake_minimum_required(VERSION 3.13)
+cmake_minimum_required(VERSION 3.14)
 enable_language(C ASM)
 
 if(COMMAND cmake_policy)
@@ -148,5 +148,47 @@ InstallSymlink("liblzma.5.dylib" "${CMAKE_INSTALL_PREFIX}/libexec/darling/usr/li
 install(TARGETS lzma DESTINATION libexec/darling/usr/lib)
 install(TARGETS xz DESTINATION libexec/darling/usr/bin)
 
-install(DIRECTORY usr DESTINATION libexec/darling)
+include(darling_install_guest)
+
+# These public headers, examples and reference pages are one producer-owned
+# data family. Keep the existing source-relative layout and literal aliases;
+# installed native ownership and source permission bits do not author policy.
+set(xz_resource_root "${CMAKE_CURRENT_SOURCE_DIR}/usr")
+if(NOT IS_DIRECTORY "${xz_resource_root}" OR IS_SYMLINK "${xz_resource_root}")
+	message(FATAL_ERROR "XZ resource root must be a source directory")
+endif()
+file(GLOB_RECURSE xz_resources CONFIGURE_DEPENDS LIST_DIRECTORIES true
+	RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${xz_resource_root}/*")
+list(SORT xz_resources)
+if(NOT xz_resources)
+	message(FATAL_ERROR "XZ resource selection is empty")
+endif()
+# A literal link is replaced through its parent directory. Tracking directories
+# also reruns configuration when its target changes to an older source file.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${xz_resource_root}")
+set(xz_shared_directories usr/share usr/share/doc usr/share/man usr/share/man/man1)
+foreach(resource IN LISTS xz_resources)
+	set(source "${CMAKE_CURRENT_SOURCE_DIR}/${resource}")
+	if(resource IN_LIST xz_shared_directories)
+		if(NOT IS_DIRECTORY "${source}" OR IS_SYMLINK "${source}")
+			message(FATAL_ERROR "XZ shared resource parent must be a directory: ${resource}")
+		endif()
+		set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
+	elseif(NOT resource MATCHES "^(usr/include($|/)|usr/share/doc/xz($|/)|usr/share/man/man1/)")
+		message(FATAL_ERROR "XZ resource has no authored public-data policy: ${resource}")
+	elseif(IS_SYMLINK "${source}")
+		file(READ_SYMLINK "${source}" target)
+		darling_install_guest_symlink(ARCHIVE xz-resources PATH "${resource}" TARGET "${target}"
+			GUEST_UID 0 GUEST_GID 0 GUEST_MODE 0777 COMPONENT "${CMAKE_INSTALL_DEFAULT_COMPONENT_NAME}")
+	elseif(IS_DIRECTORY "${source}")
+		set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${source}")
+		darling_install_guest_directory(ARCHIVE xz-resources PATH "${resource}"
+			GUEST_UID 0 GUEST_GID 0 GUEST_MODE 0755 COMPONENT "${CMAKE_INSTALL_DEFAULT_COMPONENT_NAME}")
+	else()
+		get_filename_component(destination "${resource}" DIRECTORY)
+		darling_install_guest_files(ARCHIVE xz-resources FILES "${source}" DESTINATION "${destination}"
+			GUEST_UID 0 GUEST_GID 0 GUEST_MODE 0644 COMPONENT "${CMAKE_INSTALL_DEFAULT_COMPONENT_NAME}")
+	endif()
+endforeach()
+darling_install_guest_archive(ARCHIVE xz-resources)
 
